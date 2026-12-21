@@ -1,48 +1,42 @@
-"""Единый вид ошибки учебного API."""
-
-from __future__ import annotations
-
-from uuid import uuid4
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.exceptions import HTTPException
 
 
-class AppError(Exception):
-    def __init__(self, status_code: int, code: str, message: str) -> None:
-        self.status_code = status_code
-        self.code = code
-        self.message = message
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        self.status, self.code, self.message = status, code, message
 
 
-def error_body(code: str, message: str, request_id: str) -> dict:
-    return {"error": {"code": code, "message": message, "request_id": request_id}}
+def error_response(request: Request, status: int, code: str, message: str):
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    body = {"error": {"code": code, "message": message, "request_id": request_id}}
+    return JSONResponse(body, status_code=status)
 
 
-class RequestIdMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        request_id = request.headers.get("X-Request-ID") or uuid4().hex[:8]
-        request.state.request_id = request_id
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request_id
-        return response
+def install_errors(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def add_request_id(request: Request, call_next):
+        request.state.request_id = str(uuid.uuid4())
+        return await call_next(request)
 
-
-def install_error_handlers(app: FastAPI) -> None:
-    @app.exception_handler(AppError)
-    async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        request_id = getattr(request.state, "request_id", "unknown")
-        return JSONResponse(
-            status_code=exc.status_code,
-            content=error_body(exc.code, exc.message, request_id),
-        )
+    @app.exception_handler(ApiError)
+    async def on_api_error(request: Request, exc: ApiError):
+        return error_response(request, exc.status, exc.code, exc.message)
 
     @app.exception_handler(RequestValidationError)
-    async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-        request_id = getattr(request.state, "request_id", "unknown")
-        return JSONResponse(
-            status_code=422,
-            content=error_body("validation_error", "Тело запроса не прошло проверку", request_id),
-        )
+    async def on_validation(request: Request, exc: RequestValidationError):
+        fields = ", ".join(".".join(map(str, e["loc"])) for e in exc.errors())
+        return error_response(request, 422, "validation_error", f"Неверные поля: {fields}")
+
+    @app.exception_handler(HTTPException)
+    async def on_http(request: Request, exc: HTTPException):
+        code = "not_found" if exc.status_code == 404 else "http_error"
+        return error_response(request, exc.status_code, code, str(exc.detail))
+
+    @app.exception_handler(Exception)
+    async def on_crash(request: Request, exc: Exception):
+        return error_response(request, 500, "internal_error", "Внутренняя ошибка")

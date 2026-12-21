@@ -1,60 +1,41 @@
-"""Проверки заготовки. Успешная предметная команда здесь появляться не должна."""
-
-import httpx
 from fastapi.testclient import TestClient
 
 from src.app.main import app
-from src.client.api_client import ApiClient, ApiClientError
 
 client = TestClient(app)
+BODY = {"items": [{"product_id": "p-mug", "quantity": 2}]}
 
 
-def test_health_ok() -> None:
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert response.headers["X-Request-ID"]
+def new_order():
+    return client.post("/orders", json=BODY).json()
 
 
-def test_command_rejects_bad_body() -> None:
-    response = client.post("/api/v1/commands", json={"idempotency_key": ""})
-    body = response.json()
-    assert response.status_code == 422
-    assert body["error"]["code"] == "validation_error"
-    assert body["error"]["request_id"]
+def pay(order_id, key):
+    return client.post(f"/orders/{order_id}/payment", headers={"Idempotency-Key": key})
 
 
-def test_valid_command_is_not_a_fake_success() -> None:
-    payload = {"idempotency_key": "same-key", "subject_id": "owner-1"}
-    response = client.post("/api/v1/commands", json=payload)
-    assert response.status_code == 501
-    assert response.json()["error"]["code"] == "not_implemented"
+def test_total_is_counted_on_server():
+    assert new_order()["total_minor"] == 90000
 
 
-def test_unknown_command_is_404() -> None:
-    response = client.get("/api/v1/commands/missing")
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "not_found"
+def test_client_total_and_missing_price_are_rejected():
+    assert client.post("/orders", json={**BODY, "total_minor": 1}).status_code == 422
+    body = {"items": [{"product_id": "p-noprice", "quantity": 1}]}
+    assert client.post("/orders", json=body).json()["error"]["code"] == "price_unavailable"
 
 
-def test_client_reads_health_and_surfaces_not_implemented() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/health":
-            return httpx.Response(200, json={"status": "ok", "service": "demo", "version": "0"})
-        return httpx.Response(
-            501,
-            json={"error": {"code": "not_implemented", "message": "прогноз не подключён"}},
-        )
+def test_repeat_key_and_conflicts():
+    order_id = new_order()["id"]
+    first, second = pay(order_id, "k1"), pay(order_id, "k1")
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert first.json()["id"] == second.json()["id"]
+    assert pay(order_id, "k2").status_code == 409
+    assert pay(new_order()["id"], "k1").status_code == 409
+    client.post(f"/fake/payments/{first.json()['id']}/confirm")
+    assert client.get(f"/orders/{order_id}").json()["status"] == "paid"
+    assert client.post(f"/orders/{order_id}/cancel").status_code == 409
 
-    api = ApiClient("http://test", transport=httpx.MockTransport(handler))
-    try:
-        assert api.health()["status"] == "ok"
-        try:
-            api.create_command({"idempotency_key": "same-key", "subject_id": "owner-1"})
-        except ApiClientError as exc:
-            assert exc.status_code == 501
-            assert exc.code == "not_implemented"
-        else:
-            raise AssertionError("клиент не должен принимать заглушку за выполненную команду")
-    finally:
-        api.close()
+
+def test_error_format():
+    error = client.get("/orders/nope").json()["error"]
+    assert set(error) == {"code", "message", "request_id"}
