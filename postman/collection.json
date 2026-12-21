@@ -1,28 +1,192 @@
 {
   "info": {
-    "name": "Учебный API",
+    "name": "Shop API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    {"key": "baseUrl", "value": "http://127.0.0.1:4010"},
-    {"key": "apiKey", "value": "replace-me"}
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:4010"
+    },
+    {
+      "key": "apiKey",
+      "value": "demo-buyer"
+    },
+    {
+      "key": "orderId",
+      "value": "ord_1"
+    }
   ],
   "item": [
     {
-      "name": "health",
+      "name": "1 health",
       "request": {
         "method": "GET",
+        "header": [],
         "url": "{{baseUrl}}/health"
-      }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
     },
     {
-      "name": "command-invalid",
+      "name": "2 создать заказ",
       "request": {
         "method": "POST",
-        "header": [{"key": "Content-Type", "value": "application/json"}],
-        "body": {"mode": "raw", "raw": "{\"idempotency_key\": \"\"}"},
-        "url": "{{baseUrl}}/api/v1/commands"
-      }
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"items\": [{\"product_id\": \"p-mug\", \"quantity\": 2}]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 201\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"orderId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 неверное количество",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"items\": [{\"product_id\": \"p-mug\", \"quantity\": 0}]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 422\", () => pm.response.to.have.status(422));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 повтор оплаты",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "k-{{orderId}}"
+          },
+          {
+            "key": "Prefer",
+            "value": "code=200"
+          },
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/orders/{{orderId}}/payment"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 200\", () => pm.response.to.have.status(200));"
+            ]
+          }
+        },
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.sendRequest({url: pm.variables.replaceIn(\"{{baseUrl}}/orders/{{orderId}}/payment\"), method: \"POST\",",
+              " header: {\"X-API-Key\": pm.variables.get(\"apiKey\"), \"Idempotency-Key\": pm.variables.replaceIn(\"k-{{orderId}}\")}});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 вторая оплата",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Idempotency-Key",
+            "value": "other-{{orderId}}"
+          },
+          {
+            "key": "Prefer",
+            "value": "code=409"
+          },
+          {
+            "key": "X-API-Key",
+            "value": "{{apiKey}}"
+          }
+        ],
+        "url": "{{baseUrl}}/orders/{{orderId}}/payment"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 409\", () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 без ключа",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/orders"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"код 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

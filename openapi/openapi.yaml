@@ -1,94 +1,116 @@
 openapi: 3.0.3
-info:
-  title: Учебный API-сервис
-  version: 0.1.0
-  description: >
-    Заготовка. Предметные маршруты студент описывает по своему паспорту темы.
-    Этот файл показывает только проверку тела и единую ошибку.
+info: {title: Shop API, version: 1.0.0, description: "Учебный магазин. Оплата - имитация fake."}
+servers: [{url: "http://127.0.0.1:8000"}]
+security: [{ApiKey: []}]
 paths:
   /health:
     get:
-      summary: Проверка живости
+      security: []
       responses:
-        "200":
-          description: Сервис отвечает
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status, service, version]
-                properties:
-                  status: { type: string }
-                  service: { type: string }
-                  version: { type: string }
-              example:
-                status: ok
-                service: api-template
-                version: 0.1.0
-  /api/v1/commands:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {status: {type: string, example: ok}}}}}}
+  /orders:
     post:
-      summary: Учебная команда до замены маршрутами своей темы
-      parameters:
-        - name: Idempotency-Key
-          in: header
-          required: false
-          schema: { type: string }
-          description: В своей теме ключ повтора переносят сюда или в тело, как решено в ПР № 2
+      summary: Создать заказ (роль buyer)
       requestBody:
         required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [idempotency_key, subject_id]
-              properties:
-                idempotency_key: { type: string, minLength: 1 }
-                subject_id: { type: string, minLength: 1 }
+        content: {application/json: {schema: {$ref: "#/components/schemas/OrderIn"}}}
       responses:
-        "422":
-          description: Поля не прошли проверку
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  code: validation_error
-                  message: "idempotency_key: String should have at least 1 character"
-                  request_id: ab12cd34
-        "501":
-          description: Заготовка ещё не выполняет команду темы
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  code: not_implemented
-                  message: Маршруты темы ещё не написаны
-                  request_id: ab12cd34
-  /api/v1/commands/{command_id}:
+        "201": {$ref: "#/components/responses/Order"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
     get:
-      summary: Чтение команды, которой в заготовке нет
+      summary: Только заказы владельца ключа
       parameters:
-        - name: command_id
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
       responses:
-        "404":
-          description: Нет такой команды
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-              example:
-                error:
-                  code: not_found
-                  message: Команда не найдена
-                  request_id: ab12cd34
+        "200":
+          description: Список
+          content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {$ref: "#/components/schemas/Order"}}}}}}
+        "401": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /orders/{order_id}:
+    parameters: [{$ref: "#/components/parameters/OrderId"}]
+    get:
+      summary: Один заказ (чужой - 404)
+      responses:
+        "200": {$ref: "#/components/responses/Order"}
+        "401": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /orders/{order_id}/payment:
+    parameters: [{$ref: "#/components/parameters/OrderId"}]
+    post:
+      summary: Начать оплату (роль buyer)
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      responses:
+        "201": {$ref: "#/components/responses/Payment"}
+        "200": {$ref: "#/components/responses/Payment"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+  /orders/{order_id}/cancel:
+    parameters: [{$ref: "#/components/parameters/OrderId"}]
+    post:
+      summary: Отменить заказ (роль buyer)
+      responses:
+        "200": {$ref: "#/components/responses/Order"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /fake/payments/{payment_id}/confirm:
+    post:
+      summary: Имитация вебхука оплаты (подпись - в ПР 9)
+      security: []
+      parameters: [{name: payment_id, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {$ref: "#/components/responses/Order"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
 components:
+  securitySchemes:
+    ApiKey: {type: apiKey, in: header, name: X-API-Key}
+  parameters:
+    OrderId: {name: order_id, in: path, required: true, schema: {type: string}, example: ord_1}
+  responses:
+    Order: {description: Заказ, content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}}
+    Payment: {description: "Платёж (200 - повтор того же ключа)", content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
+    Error: {description: Ошибка, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
   schemas:
+    Item:
+      type: object
+      additionalProperties: false
+      required: [product_id, quantity]
+      properties:
+        product_id: {type: string, example: p-mug}
+        quantity: {type: integer, minimum: 1, maximum: 100, example: 2}
+    OrderIn:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, minItems: 1, maxItems: 20, items: {$ref: "#/components/schemas/Item"}}
+    Order:
+      type: object
+      required: [id, status, items, total_minor, currency]
+      properties:
+        id: {type: string, example: ord_1}
+        status: {type: string, enum: [new, awaiting_payment, paid, cancelled], example: new}
+        items: {type: array, items: {$ref: "#/components/schemas/Item"}}
+        total_minor: {type: integer, description: копейки, example: 90000}
+        currency: {type: string, example: RUB}
+    Payment:
+      type: object
+      required: [id, order_id, amount_minor, provider, status]
+      properties:
+        id: {type: string, example: pay_1}
+        order_id: {type: string, example: ord_1}
+        amount_minor: {type: integer, example: 90000}
+        provider: {type: string, example: fake}
+        status: {type: string, enum: [pending, succeeded], example: pending}
     Error:
       type: object
       required: [error]
@@ -97,6 +119,6 @@ components:
           type: object
           required: [code, message, request_id]
           properties:
-            code: { type: string }
-            message: { type: string }
-            request_id: { type: string }
+            code: {type: string, example: status_conflict}
+            message: {type: string, example: Конфликт статуса}
+            request_id: {type: string, example: 00000000-0000-0000-0000-000000000000}
